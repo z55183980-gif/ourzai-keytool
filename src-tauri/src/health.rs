@@ -195,8 +195,7 @@ pub fn check_desktop_menu(written: &[String], gateway: &[String], verified: bool
 }
 
 /// Claude 桌面版的第三方推理配置（它不读 settings.json，规则单独一套）。
-/// `restart_pending`：配置里还是明文密钥且桌面版正在运行 —— 桌面版启动时会把明文加密，
-/// 还是明文就说明写入后它没重新打开过，运行中的那个还在用旧配置。
+/// `restart_pending` 表示改写此配置前的桌面主进程仍在运行。
 /// `official_chosen`：用户在桌面版里选了 Claude.ai 官方登录。这是用户的选择、不算故障：
 /// 不报问题，用 API 启动时由启动流程弹窗确认切换。
 pub fn check_claude_desktop(

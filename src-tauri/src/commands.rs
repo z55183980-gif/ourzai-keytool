@@ -881,7 +881,7 @@ pub fn apply_config_blocking(req: ApplyRequest) -> Result<ApplyResult> {
 
     // ——— Claude 桌面版 ———
     // 写入后桌面版会把明文密钥加密；记下这次写入的条目，之后才能认出那段密文
-    let mut desktop_written: Option<(String, claude_desktop::Current)> = None;
+    let mut desktop_written = None;
     if let Some((path, meta_before, new_meta, existing)) = existing_desktop {
         // 先放用户选的默认模型和别名模型（第一个是桌面版的默认），再补网关上其余的 Claude 模型；
         // 其他服务的密钥不补，那边没有这些模型
@@ -895,8 +895,19 @@ pub fn apply_config_blocking(req: ApplyRequest) -> Result<ApplyResult> {
             &extra,
         );
         let merged = claude_desktop::merge(existing.as_deref(), &anthropic_base, &api_key, &models)?;
-        desktop_written = claude_desktop::current(&merged).map(|current| (path.to_string_lossy().to_string(), current));
-        if existing.as_deref() != Some(merged.as_str()) {
+        let changed = existing.as_deref() != Some(merged.as_str());
+        desktop_written = claude_desktop::current(&merged).map(|current| {
+            let instance = if changed {
+                crate::client_restart::claude_instance()
+            } else {
+                // Saving identical bytes still records ownership, but does not create a new restart obligation.
+                state::load().ok().and_then(|st| st.claude_desktop_key)
+                    .filter(|record| record.path.as_deref() == path.to_str())
+                    .and_then(|record| record.instance_before_write)
+            };
+            (path.to_string_lossy().to_string(), current, instance)
+        });
+        if changed {
             txn.stage_text(&path, existing.as_deref(), Some(&merged));
             if let Some(meta) = new_meta {
                 txn.stage_text(&claude_desktop::meta_path()?, meta_before.as_deref(), Some(&meta));
@@ -914,9 +925,9 @@ pub fn apply_config_blocking(req: ApplyRequest) -> Result<ApplyResult> {
         out.backup_id = backup::create_for_paths(&txn.paths())?;
         txn.commit()?;
     }
-    if let Some((config, current)) = desktop_written {
+    if let Some((config, current, instance)) = desktop_written {
         let entry = state::DesktopEntry { path: &config, base_url: current.base_url.as_deref(), models: &current.models };
-        if let Err(e) = state::remember_desktop_key(&req.profile_id, &api_key, &entry) {
+        if let Err(e) = state::remember_desktop_key(&req.profile_id, &api_key, &entry, instance) {
             out.warnings.push(format!("配置已写入，但记录桌面版密钥失败：{}", e));
         }
     }
@@ -1264,12 +1275,9 @@ pub async fn run_health(req: &HealthRequest, cache: &HealthCache) -> Result<Vec<
                 claude_desktop::Applied::Config(path) => {
                     let text = read_text_optional(&path)?;
                     let restart_pending = service != Service::Official
-                        && text
-                            .as_deref()
-                            .and_then(claude_desktop::current)
-                            .and_then(|c| c.api_key)
-                            .is_some_and(|k| !claude_desktop::is_sealed(&k))
-                        && claude_desktop::running();
+                        && state::load()?.claude_desktop_key.is_some_and(|record| {
+                            record.restart_pending(&path.to_string_lossy(), crate::client_restart::claude_instance)
+                        });
                     (
                         health::check_claude_desktop(
                             text.as_deref(),

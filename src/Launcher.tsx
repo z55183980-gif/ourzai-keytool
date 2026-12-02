@@ -249,6 +249,14 @@ export function Launcher(props: {
     }
     return () => { cancelled = true; };
   }, [!!prefs, readTools.join(), desktopClaude, props.env, props.profiles, props.catalogKey]);
+  // Manual restarts happen outside this window. Recheck a pending restart on return.
+  const restartWarning = !!health.claude?.some(issue => issue.id === "D4");
+  useEffect(() => {
+    if (!restartWarning || !desktopClaude || !props.configRead?.claude) return;
+    const refreshOnFocus = () => { void props.onRefresh(); };
+    window.addEventListener("focus", refreshOnFocus);
+    return () => window.removeEventListener("focus", refreshOnFocus);
+  }, [restartWarning, desktopClaude, props.configRead?.claude, props.onRefresh]);
   const { onAlerts } = props;
   useEffect(() => {
     const level = (issues: HealthIssue[] | null | undefined) =>
@@ -769,7 +777,7 @@ export function Launcher(props: {
           <strong>{errors.length ? t("{n} 个问题会导致启动失败", { n: errors.length }) : t("{n} 个提醒", { n: warns.length })}</strong>
           <p className="clamp" title={issues.map(i => t(i.text)).join(" · ")}>{issues.map(i => t(i.text)).join(" · ")}</p>
         </div>
-        {!errors.length && canRepair(warns)
+        {!errors.length && canRepair(warns.filter(issue => issue.id !== "D4"))
           ? <button type="button" className="readiness-action" disabled={disabled} onClick={() => void startRepair(tool)}><UiIcon name="sparkle"/>{t("一键修复")}</button>
           : recheckBtn}
       </div>;

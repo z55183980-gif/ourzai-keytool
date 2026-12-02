@@ -749,7 +749,7 @@ export default function App() {
     return outcome;
   };
   const restartDialog = <>
-    {restartPrompt && <RestartDialog prompt={restartPrompt} onClose={() => setRestartPrompt(null)} log={(kind, text) => setToast({ kind: kind === "info" ? "ok" : kind, text })} />}
+    {restartPrompt && <RestartDialog prompt={restartPrompt} onRestarted={() => { void reload(baseUrl); }} onClose={() => setRestartPrompt(null)} log={(kind, text) => setToast({ kind: kind === "info" ? "ok" : kind, text })} />}
     {confirmAsk && <ConfirmDialog title={confirmAsk.title} body={confirmAsk.body} note={confirmAsk.note}
       cancelLabel={t("取消")} confirmLabel={confirmAsk.confirmLabel} workingLabel={confirmAsk.confirmLabel}
       onCancel={() => { confirmAsk.resolve(false); setConfirmAsk(null); }}
