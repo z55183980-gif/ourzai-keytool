@@ -157,6 +157,19 @@ fn parse_catalog(body: &str) -> Option<Vec<ModelInfo>> {
     Some(out)
 }
 
+/// 网关目录里能放进 Claude 桌面版菜单的模型：claude- 开头、能走 Messages 接口（目录没写接口时不限）。
+/// 和前端 launchFlow.ts 的 gatewayClaudeModels 一致
+pub fn claude_desktop_models(catalog: &[ModelInfo]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for m in catalog {
+        let usable = m.id.starts_with("claude-") && (m.endpoints.is_empty() || m.endpoints.iter().any(|e| e == "messages"));
+        if usable && !out.contains(&m.id) {
+            out.push(m.id.clone());
+        }
+    }
+    out
+}
+
 /// 用用户的 key 拉模型列表：既验证了 key 有效，又拿到了真实可用的模型。
 /// 不计费，适合当"测试连通性"按钮。
 pub async fn list_models(base_url: &str, api_key: &str, ignore_proxy: bool) -> Result<TestResult> {
@@ -242,6 +255,20 @@ mod tests {
             assert!(parse_remote_config(invalid.as_bytes()).is_err(), "{invalid}");
         }
         assert!(parse_remote_config(br#"{"min_client_version":""}"#).is_ok());
+    }
+
+    #[test]
+    fn desktop_models_are_claude_models_on_messages() {
+        let m = |id: &str, eps: &[&str]| ModelInfo { id: id.into(), endpoints: eps.iter().map(|e| e.to_string()).collect() };
+        let catalog = [
+            m("claude-fable-5-2", &[]),
+            m("claude-opus-5-5", &["chat.completions", "messages"]),
+            m("claude-only-chat", &["chat.completions"]),
+            m("gpt-6-sol", &["responses"]),
+            m("claude-opus-5-5", &["messages"]),
+        ];
+        assert_eq!(claude_desktop_models(&catalog), ["claude-fable-5-2", "claude-opus-5-5"]);
+        assert!(claude_desktop_models(&[]).is_empty());
     }
 
     #[test]

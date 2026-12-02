@@ -1356,6 +1356,7 @@ pub async fn run_health(req: &HealthRequest, cache: &HealthCache) -> Result<Vec<
                 ("sonnet", req.sonnet_model.clone()),
                 ("haiku", req.haiku_model.clone()),
             ],
+            desktop_menu: Vec::new(),
         }),
         Service::Current => current,
         Service::Official => None,
@@ -1372,6 +1373,16 @@ pub async fn run_health(req: &HealthRequest, cache: &HealthCache) -> Result<Vec<
         if req.tool == Tool::Claude {
             let aliases: Vec<(&str, &str)> = t.aliases.iter().map(|(l, m)| (*l, m.as_str())).collect();
             issues.extend(health::check_aliases(&conn, &aliases));
+        }
+        // 桌面版沿用当前配置：菜单按这把密钥的网关目录核对（跟着「模型管理」走）。
+        // 读到目录才替换前面按远程配置列表做的 D6；读不到就保留那一条
+        if req.claude_desktop() && service == Service::Current && !t.desktop_menu.is_empty() {
+            let catalog = catalog_for(&t.key, &openai_base, req.ignore_proxy, cache).await;
+            let gateway = api::claude_desktop_models(&catalog);
+            if !gateway.is_empty() {
+                issues.retain(|i| i.id != "D6");
+                issues.extend(health::check_desktop_menu(&t.desktop_menu, &gateway, true));
+            }
         }
     }
 
