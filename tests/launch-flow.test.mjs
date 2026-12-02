@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { configurationMatches, desktopModels, launchWithConfiguration, saveLaunchConfiguration } from '../src/launchFlow.ts';
+import { configurationMatches, desktopModels, gatewayClaudeModels, launchWithConfiguration, saveLaunchConfiguration } from '../src/launchFlow.ts';
 
 const request = { profileId:'key-1', baseUrl:'https://api.ourzai.com/v1', model:'model', reasoningEffort:'medium', claudeModel:'claude-model' };
 const config = (status = 'official', id = null, currentModel = 'model') => ({ configurationStatus:status, activeProfileId:id, currentModel, currentReasoningEffort:'medium' });
@@ -138,6 +138,32 @@ test('Claude desktop verifies the written list including gateway extras, and rew
   // 已经是完整列表：不写，直接启动
   const ready = fixture([written],'claude','desktop',extras);
   await ready.launch(); assert.deepEqual(ready.calls,['validate','scan','launch']);
+});
+
+test('Claude desktop menu comes from the gateway catalog: Claude models on Messages, no duplicates', () => {
+  const catalog = [
+    { id:'claude-fable-5-2', endpoints:[] },
+    { id:'claude-opus-5-5', endpoints:['chat.completions','messages'] },
+    { id:'claude-only-chat', endpoints:['chat.completions'] },
+    { id:'gpt-6-sol', endpoints:['responses'] },
+    { id:'claude-opus-5-5', endpoints:['messages'] },
+  ];
+  assert.deepEqual(gatewayClaudeModels(catalog), ['claude-fable-5-2','claude-opus-5-5']);
+  assert.deepEqual(gatewayClaudeModels(null), []);
+});
+
+test('Claude desktop launch is not blocked when only the gateway extras differ; save still rewrites them', async () => {
+  const extras = { claudeOpusModel:'claude-model', claudeSonnetModel:'sonnet', claudeHaikuModel:'sonnet', claudeDesktopExtraModels:['fable','sonnet-5'] };
+  const value = config('configured','key-1','claude-model');
+  const older = environment({...value,configuredModels:['claude-model','sonnet','fable']});
+  const ready = fixture([older],'claude','desktop',extras);
+  await ready.launch(); assert.deepEqual(ready.calls,['validate','scan','launch']);
+  const written = environment({...value,configuredModels:['claude-model','sonnet','fable','sonnet-5']});
+  const f = fixture([older,written],'claude','desktop',extras);
+  await f.save(); assert.deepEqual(f.calls,['scan','apply','scan']);
+  // 默认模型或别名变了：只启动也要先保存
+  const changed = fixture([environment({...value,configuredModels:['claude-model','other','fable']})],'claude','desktop',extras);
+  await assert.rejects(changed.launch(),/先保存并写入配置/);
 });
 
 test('button readiness uses the correct configuration, model and reasoning effort', () => {

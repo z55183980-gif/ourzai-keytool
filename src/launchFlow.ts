@@ -1,4 +1,4 @@
-import type { ApplyRequest, ApplyResult, Environment, LaunchMode, LaunchRequest, ToolId } from "./types";
+import type { ApplyRequest, ApplyResult, Environment, LaunchMode, LaunchRequest, ModelInfo, ToolId } from "./types";
 
 interface Dependencies {
   validateLaunch: (req: LaunchRequest) => Promise<void>;
@@ -25,8 +25,23 @@ export function configurationMatches(
 
 /** 桌面版 inferenceModels 应有的内容：所选模型在前（第一个是默认），再补网关上的其他模型；去重、去空。和后端 model_list_with 一致 */
 export function desktopModels(request: Pick<ApplyRequest, "claudeModel" | "claudeOpusModel" | "claudeSonnetModel" | "claudeHaikuModel" | "claudeDesktopExtraModels">): string[] {
-  const all = [request.claudeModel, request.claudeOpusModel, request.claudeSonnetModel, request.claudeHaikuModel, ...(request.claudeDesktopExtraModels ?? [])];
+  const all = [...chosenDesktopModels(request), ...(request.claudeDesktopExtraModels ?? [])];
   return [...new Set(all.map(name => name?.trim()).filter((name): name is string => !!name))];
+}
+
+/** 用户选的默认模型和别名模型（去重、去空），也就是桌面版列表开头必须有的那几项 */
+function chosenDesktopModels(request: Pick<ApplyRequest, "claudeModel" | "claudeOpusModel" | "claudeSonnetModel" | "claudeHaikuModel">): string[] {
+  const all = [request.claudeModel, request.claudeOpusModel, request.claudeSonnetModel, request.claudeHaikuModel];
+  return [...new Set(all.map(name => name?.trim()).filter((name): name is string => !!name))];
+}
+
+/**
+ * 网关上这把密钥能在桌面版用的 Claude 模型：claude- 开头、能走 Messages 接口（目录没写接口时不限）。
+ * 列表跟着「模型管理」走：管理端开放或关闭一个模型，下次保存配置时菜单就跟着变，不用再改远程配置。
+ */
+export function gatewayClaudeModels(catalog: ModelInfo[] | null | undefined): string[] {
+  const usable = (catalog ?? []).filter(m => m.id.startsWith("claude-") && (!m.endpoints?.length || m.endpoints.includes("messages")));
+  return [...new Set(usable.map(m => m.id))];
 }
 
 /** Launch is read-only, including tray launches. Changes require a separate save. */
@@ -82,8 +97,15 @@ async function prepareConfiguration(
     if (tool === "codex") return !(independent && value.codex.builtinRelay);
     const actual = value[claudeDesktop ? "claudeDesktop" : "claude"].configuredModels;
     const aliases = [request.claudeOpusModel, request.claudeSonnetModel, request.claudeHaikuModel].map(name => name || "");
+    if (!actual) return true;
+    // 桌面版只启动不保存时，菜单里补的网关模型有出入不拦（管理端随时会开关模型，体检 D6 会提示修复）；
+    // 默认模型和别名必须对得上。保存时整份列表都要一致，不一致就重写
+    if (claudeDesktop && !allowWrite) {
+      const chosen = chosenDesktopModels(request);
+      return JSON.stringify(actual.slice(0, chosen.length)) === JSON.stringify(chosen);
+    }
     const expected = claudeDesktop ? desktopModels(request) : aliases;
-    return !actual || JSON.stringify(actual) === JSON.stringify(expected);
+    return JSON.stringify(actual) === JSON.stringify(expected);
   };
   if (matches(env)) return;
   if (!allowWrite) throw new Error("配置尚未保存或已发生变化，请先保存并写入配置，再启动");

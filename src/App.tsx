@@ -27,7 +27,7 @@ import { Launcher, PickerDialog, type Page, type ToolAlerts } from "./Launcher";
 import { UiIcon } from "./UiIcon";
 import { MAX_LOG_LINES, clipLogText, type LogAction, type LogKind, type LogLine } from "./OutputConsole";
 import { effortLabel, pickModel } from "./modelFamilies";
-import { launchWithConfiguration, saveLaunchConfiguration } from "./launchFlow";
+import { gatewayClaudeModels, launchWithConfiguration, saveLaunchConfiguration } from "./launchFlow";
 import { profileServiceUrl, serviceUrlFields } from "./serviceUrl";
 import { getLang, t, useLang } from "./i18n";
 import { UpdateBanner, useUpdates } from "./Updates";
@@ -442,7 +442,9 @@ export default function App() {
         claudeOpusModel: claudeAliases.opus,
         claudeSonnetModel: claudeAliases.sonnet,
         claudeHaikuModel: claudeAliases.haiku,
-        claudeDesktopExtraModels: p?.custom ? [] : remote?.claude_desktop_extra_models ?? [],
+        claudeDesktopExtraModels: tool === "claude" && desktop
+          ? await desktopExtraModels(p)
+          : p?.custom ? [] : remote?.claude_desktop_extra_models ?? [],
       });
       logResult(r);
       setToast({
@@ -515,7 +517,10 @@ export default function App() {
         cleanupResidue: false, overwriteOfficialAuth: false, conservative,
         claudeModel: modelFor("claude", p),
         claudeOpusModel: claudeAliases.opus, claudeSonnetModel: claudeAliases.sonnet, claudeHaikuModel: claudeAliases.haiku,
-        claudeDesktopExtraModels: p?.custom ? [] : remote?.claude_desktop_extra_models ?? [],
+        // 只在保存桌面版时现读网关：启动时菜单差异不拦，不必多等一次请求
+        claudeDesktopExtraModels: tool === "claude" && mode === "desktop" && action === "save"
+          ? await desktopExtraModels(p)
+          : p?.custom ? [] : remote?.claude_desktop_extra_models ?? [],
       };
       if (action === "save") {
         let backupId = "";
@@ -656,6 +661,17 @@ export default function App() {
     const list = await api.listProfileModels(id, baseUrl || remote?.base_url || BRAND.apiBaseUrl, ignoreProxy);
     setCatalogs(c => ({ ...c, [id]: list }));
     return list;
+  };
+  /**
+   * 写 Claude 桌面版时补在菜单里的网关模型：按这把密钥现读网关目录（跟着「模型管理」走）；
+   * 读不到或没有 Claude 模型时退回远程配置里的列表。其他服务的密钥不补
+   */
+  const desktopExtraModels = async (p: Profile | undefined): Promise<string[]> => {
+    if (!p || p.custom) return [];
+    const fallback = remote?.claude_desktop_extra_models ?? [];
+    if (!p.hasKey) return fallback;
+    const fromGateway = gatewayClaudeModels(await listModels(p.id).catch(() => null));
+    return fromGateway.length ? fromGateway : fallback;
   };
 
   const testProfile = async (profile: Profile) => {
