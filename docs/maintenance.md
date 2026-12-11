@@ -36,6 +36,6 @@ Claude / Codex 自身的用户配置属于这些客户端的共享资源。用�
 3. 核对包内版本、SHA-256、macOS Developer ID 签名与 Apple 公证结果。
 4. 公开草稿 Release，再同步官网和文档站的下载链接。
 
-Windows 签名取决于本仓库是否配置 Azure 签名凭据；当前公开的 v0.2.6 Windows 安装包未签名。
+Windows 签名取决于本仓库是否配置 Azure Trusted Signing 凭据；当前版本（`v0.2.14`）及各历史版本的签名状态以对应 GitHub Release 说明为准。
 
 历史提交和已发布标签保留原始记录。GitHub 文件列表显示的是该路径最近一次提交的说明，历史名称不代表仓库之间存在关联；不为修改展示文案重写已发布历史。

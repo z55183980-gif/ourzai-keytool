@@ -6,11 +6,11 @@
 
 ## 下载
 
-当前版本：**v0.2.8**。
+当前版本：**v0.2.14**。
 
 | 系统 | 安装包 | 说明 |
 | --- | --- | --- |
-| Windows x64 | [EXE 安装包](https://github.com/z55183980-gif/ourzai-keytool/releases/latest/download/zAI-Key-Manager_Windows_x64-setup.exe) | 未做 Windows 代码签名 |
+| Windows x64 | [EXE 安装包](https://github.com/z55183980-gif/ourzai-keytool/releases/latest/download/zAI-Key-Manager_Windows_x64-setup.exe) | 取决于仓库 Azure 签名凭据配置（详见对应 Release 说明） |
 | macOS 12+ | [DMG 安装包](https://github.com/z55183980-gif/ourzai-keytool/releases/latest/download/zAI-Key-Manager_macOS.dmg) | Intel / Apple Silicon 通用版，已签名、公证 |
 
 Claude 与 Codex 客户端需单独安装。更多安装格式及 SHA-256 校验文件见 [最新版本](https://github.com/z55183980-gif/ourzai-keytool/releases/latest)。
