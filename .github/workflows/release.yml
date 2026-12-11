@@ -26,7 +26,45 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  preflight:
+    if: github.repository == 'z55183980-gif/ourzai-keytool'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify version parity and release notes
+        run: |
+          set -euo pipefail
+          node -e '
+            const fs = require("node:fs");
+            const pkgVer = JSON.parse(fs.readFileSync("package.json", "utf8")).version;
+            const tauriVer = JSON.parse(fs.readFileSync("src-tauri/tauri.conf.json", "utf8")).version;
+            const cargoText = fs.readFileSync("src-tauri/Cargo.toml", "utf8");
+            const m = cargoText.match(/^version\s*=\s*"([^"]+)"/m);
+            const cargoVer = m ? m[1] : "";
+            if (!pkgVer || pkgVer !== tauriVer || pkgVer !== cargoVer) {
+              throw new Error(`Version mismatch: package.json=${pkgVer}, tauri.conf.json=${tauriVer}, Cargo.toml=${cargoVer}`);
+            }
+            console.log("Version parity OK:", pkgVer);
+            const ref = process.env.GITHUB_REF || "";
+            if (ref.startsWith("refs/tags/v")) {
+              const tag = ref.slice("refs/tags/".length);
+              const tagVer = tag.slice(1);
+              if (tagVer !== pkgVer) {
+                throw new Error(`Tag ${tag} does not match manifest version ${pkgVer}`);
+              }
+              const notesPath = `docs/releases/${tag}.md`;
+              if (!fs.existsSync(notesPath) || !fs.readFileSync(notesPath, "utf8").trim()) {
+                throw new Error(`Missing or empty release notes: ${notesPath}`);
+              }
+              console.log("Release tag and notes OK:", notesPath);
+            }
+          '
+
   cli-compatibility:
+    needs: preflight
     if: github.repository == 'z55183980-gif/ourzai-keytool'
     runs-on: windows-2022
     permissions:
@@ -71,7 +109,7 @@ jobs:
       # 一个平台挂了，另一个照常出包，便于定位问题
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.platform == 'macos' && '[{"os":"macos-15-intel","label":"macos"}]' || inputs.platform == 'windows' && '[{"os":"windows-2022","label":"windows"}]' || '[{"os":"macos-15-intel","label":"macos"},{"os":"windows-2022","label":"windows"}]') }}
+        include: ${{ fromJSON(inputs.platform == 'macos' && '[{"os":"macos-15","label":"macos"}]' || inputs.platform == 'windows' && '[{"os":"windows-2022","label":"windows"}]' || '[{"os":"macos-15","label":"macos"},{"os":"windows-2022","label":"windows"}]') }}
 
     steps:
       - uses: actions/checkout@v4
@@ -240,6 +278,14 @@ jobs:
             echo "::warning::未配置 Azure 签名密钥，将产出未签名的 Windows 包，用户下载后 SmartScreen 会显示「未知发布者」"
           fi
 
+      - name: Cache artifact-signing-cli
+        id: signing-cli-cache
+        if: runner.os == 'Windows' && steps.winsign.outputs.enabled == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/artifact-signing-cli.exe
+          key: artifact-signing-cli-${{ runner.os }}-v1
+
       - name: Prepare Windows signing
         if: runner.os == 'Windows' && steps.winsign.outputs.enabled == 'true'
         shell: bash
@@ -249,7 +295,7 @@ jobs:
           SIGN_PROFILE: ${{ secrets.AZURE_SIGNING_PROFILE }}
         run: |
           set -euo pipefail
-          cargo install artifact-signing-cli --locked
+          command -v artifact-signing-cli >/dev/null 2>&1 || cargo install artifact-signing-cli --locked
           # 用 {cmd, args} 形式而不是一整行字符串：描述里有空格，拼成字符串会被拆开。
           # -d 是 MSI 在 UAC 弹窗里显示的名字，不填会显示一串随机字符。
           node -e '
@@ -293,6 +339,9 @@ jobs:
       - name: Collect macOS assets
         if: runner.os == 'macOS'
         shell: bash
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
         run: |
           set -euxo pipefail
           mkdir -p release-assets
@@ -316,7 +365,19 @@ jobs:
             "release-assets/zAI-Key-Manager_macOS.zip"
 
           DMG=$(find "$BUNDLE/dmg" -maxdepth 1 -name "*.dmg" -type f | head -1 || true)
-          [ -n "$DMG" ] && cp "$DMG" "release-assets/zAI-Key-Manager_macOS.dmg"
+          [ -n "$DMG" ] || { echo "::error::没找到 .dmg 安装包"; exit 1; }
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            xcrun stapler validate "$DMG" || {
+              xcrun notarytool submit "$DMG" \
+                --key "$APPLE_API_KEY_PATH" \
+                --key-id "$APPLE_API_KEY" \
+                --issuer "$APPLE_API_ISSUER" \
+                --wait
+              xcrun stapler staple "$DMG"
+              xcrun stapler validate "$DMG"
+            }
+          fi
+          cp "$DMG" "release-assets/zAI-Key-Manager_macOS.dmg"
           # Copy the archive produced and signed by Tauri unchanged.
           cp "$BUNDLE/macos/"*.app.tar.gz "release-assets/zAI-Key-Manager_macOS.app.tar.gz"
           cp "$BUNDLE/macos/"*.app.tar.gz.sig "release-assets/zAI-Key-Manager_macOS.app.tar.gz.sig"
