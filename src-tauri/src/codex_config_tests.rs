@@ -263,3 +263,11 @@ fn builtin_route_is_used_from_the_first_verified_version_onward() {
     assert_eq!(select_auth_mode(Some("0.169.0"), true, false), AuthMode::BearerToken);
     assert_eq!(select_auth_mode(Some("0.169.0"), false, true), AuthMode::BearerToken);
 }
+
+#[test]
+fn rejects_removed_chat_protocol() {
+    let mut cfg = test_cfg();
+    cfg.wire_api = "chat".into();
+    cfg.auth_mode = AuthMode::BearerToken;
+    assert!(apply("", &cfg, false).is_err());
+}

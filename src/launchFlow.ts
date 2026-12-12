@@ -18,6 +18,7 @@ export function configurationMatches(
   if (!env) return false;
   const current = env[tool === "claude" && mode === "desktop" ? "claudeDesktop" : tool];
   if (service === "official") return ["official", "unconfigured"].includes(current.configurationStatus);
+  if (tool === "codex" && mode === "desktop" && (env.codex.builtinRelay || env.codex.catalogReady === false)) return false;
   return current.configurationStatus === "configured" && current.activeProfileId === service
     && (current.currentModel ?? "") === model
     && (tool !== "codex" || env.codex.currentReasoningEffort === reasoningEffort);
@@ -36,12 +37,25 @@ function chosenDesktopModels(request: Pick<ApplyRequest, "claudeModel" | "claude
 }
 
 /**
- * 网关上这把密钥能在桌面版用的 Claude 模型：claude- 开头、能走 Messages 接口（目录没写接口时不限）。
+ * 内置网关保留 Claude 系列；第三方还允许明确支持 Messages 的别名。
  * 列表跟着「模型管理」走：管理端开放或关闭一个模型，下次保存配置时菜单就跟着变，不用再改远程配置。
  */
-export function gatewayClaudeModels(catalog: ModelInfo[] | null | undefined): string[] {
-  const usable = (catalog ?? []).filter(m => m.id.startsWith("claude-") && (!m.endpoints?.length || m.endpoints.includes("messages")));
-  return [...new Set(usable.map(m => m.id))];
+export function gatewayClaudeModels(catalog: ModelInfo[] | null | undefined, custom = false): string[] {
+  const models = new Set<string>();
+  for (const model of catalog ?? []) {
+    const id = model.id.trim();
+    const messages = model.endpoints?.includes("messages");
+    if (!id || (model.endpoints?.length && !messages)) continue;
+    if (id.startsWith("claude-") || (custom && messages)) models.add(id);
+  }
+  return [...models];
+}
+
+export function fallbackClaudeMenu(current: Environment["claudeDesktop"], profileId: string, defaults: string[]): string[] {
+  if (current?.configurationStatus === "configured" && current.activeProfileId === profileId && current.configuredModels?.length) {
+    return current.configuredModels;
+  }
+  return defaults;
 }
 
 /** Launch is read-only, including tray launches. Changes require a separate save. */
@@ -85,7 +99,7 @@ async function prepareConfiguration(
   if (current.configurationStatus === "broken") throw new Error("配置文件需要修复，请到密钥页查看详情后再启动");
   if (service === "current") return;
   const expectedModel = tool === "codex" ? request.model : claudeDesktop
-    ? [request.claudeModel, request.claudeOpusModel, request.claudeSonnetModel, request.claudeHaikuModel].find(name => name?.trim())?.trim() ?? "" : request.claudeModel;
+    ? desktopModels(request)[0] ?? "" : request.claudeModel;
   let independent = request.conservative;
   if (tool === "codex" && mode === "cli" && service !== "official" && env.codex.builtinRelay && !independent) {
     const version = await dependencies.checkClientVersion?.("codex-cli", request.ignoreProxy, false).catch(() => null);
@@ -95,6 +109,7 @@ async function prepareConfiguration(
     if (!configurationMatches(tool, mode, service, value, expectedModel, request.reasoningEffort)) return false;
     if (service === "official") return true;
     if (tool === "codex") return !(independent && value.codex.builtinRelay);
+    if (!claudeDesktop && request.claudeGatewayDiscovery && value.claude.gatewayDiscovery === false) return false;
     const actual = value[claudeDesktop ? "claudeDesktop" : "claude"].configuredModels;
     const aliases = [request.claudeOpusModel, request.claudeSonnetModel, request.claudeHaikuModel].map(name => name || "");
     if (!actual) return true;
@@ -107,7 +122,9 @@ async function prepareConfiguration(
     const expected = claudeDesktop ? desktopModels(request) : aliases;
     return JSON.stringify(actual) === JSON.stringify(expected);
   };
-  if (matches(env)) return;
+  // Explicit saves refresh the gateway menu even when the default model is unchanged.
+  const syncCatalog = allowWrite && request.codexDesktop && service !== "official";
+  if (!syncCatalog && matches(env)) return;
   if (!allowWrite) throw new Error("配置尚未保存或已发生变化，请先保存并写入配置，再启动");
 
   if (service === "official") {
@@ -118,8 +135,12 @@ async function prepareConfiguration(
     const verified = (await scan())[slot];
     if (!["official", "unconfigured"].includes(verified.configurationStatus)) throw new Error("仍检测到自定义服务或外部认证覆盖，已停止启动。请检查配置详情，或明确选择沿用当前配置。");
   } else {
-    onConfigured(await dependencies.applyConfig(request));
+    const result = await dependencies.applyConfig(request);
+    onConfigured(result);
     const verifiedEnv = await scan();
+    if (request.codexDesktop && result.catalogPending) {
+      throw new Error(result.warnings.join(" ") || "Codex 模型目录尚未同步");
+    }
     if (!matches(verifiedEnv)) {
       throw new Error("配置已写入，但仍有外部配置或认证覆盖，已停止启动。请查看配置详情；本次修改可撤销。");
     }

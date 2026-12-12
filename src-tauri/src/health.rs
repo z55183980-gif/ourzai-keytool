@@ -5,7 +5,7 @@
 
 use crate::claude_config::{
     KEY_AUTH_TOKEN, KEY_BASE_URL, KEY_DEFAULT_HAIKU, KEY_DEFAULT_OPUS, KEY_DEFAULT_SONNET,
-    KEY_GATEWAY_MODEL_DISCOVERY, KEY_LEGACY_API_KEY, KEY_MODEL,
+    KEY_LEGACY_API_KEY, KEY_MODEL,
 };
 use crate::{codex_auth, codex_config};
 use serde::{Deserialize, Serialize};
@@ -157,9 +157,12 @@ pub fn check_claude(text: Option<&str>, anthropic_base: &str, service: Service) 
             out.push(issue("C4", Level::Warn, "同时设置了两种密钥，可能冲突", Fix::Rewrite));
         }
         // v0.2.11 之前写的配置没有这一项；「沿用当前配置」启动不会重写，只能靠这里提示修复
-        if on_gateway && !non_empty(env, KEY_GATEWAY_MODEL_DISCOVERY) {
+        if on_gateway && !crate::claude_config::discovery_enabled(text) {
             out.push(issue("C7", Level::Warn, "Claude Code 没有打开网关模型发现，/model 列表缺少网关上的其他模型", Fix::Rewrite));
         }
+    }
+    if let Some(message) = crate::claude_config::model_restriction(text) {
+        out.push(issue("C8", Level::Warn, &message, Fix::None));
     }
     if value.get("apiKeyHelper").is_some()
         || [

@@ -172,6 +172,21 @@ pub fn claude_desktop_models(catalog: &[ModelInfo]) -> Vec<String> {
 
 /// 用用户的 key 拉模型列表：既验证了 key 有效，又拿到了真实可用的模型。
 /// 不计费，适合当"测试连通性"按钮。
+pub async fn claude_catalog(base: &str, key: &str, ignore_proxy: bool) -> Result<Vec<ModelInfo>> {
+    let root = crate::claude_config::derive_anthropic_base_url(base);
+    let response = client(ignore_proxy)?
+        .get(format!("{root}/v1/models"))
+        .bearer_auth(key)
+        .header("anthropic-version", "2023-06-01")
+        .send().await.map_err(|e| AppError::Network(explain_network(&e)))?;
+    let status = response.status().as_u16();
+    let body = response.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        return Err(AppError::Other(explain(status, &body)));
+    }
+    parse_catalog(&body).ok_or_else(|| AppError::Other("Claude 模型目录格式无效".into()))
+}
+
 pub async fn list_models(base_url: &str, api_key: &str, ignore_proxy: bool) -> Result<TestResult> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
 

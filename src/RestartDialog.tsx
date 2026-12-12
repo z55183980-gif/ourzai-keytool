@@ -29,7 +29,7 @@ export function RestartDialog({ prompt, onClose, onRestarted, log }: {
       try {
         await api.restartDesktopClient(target);
         onRestarted();
-        log("ok", t("{name} 已重新打开，新配置已生效", { name }));
+        log("ok", t("{name} 已重新打开，请在客户端确认当前模型", { name }));
       } catch (e) {
         log("err", t(String(e).replace(/^Error:\s*/, "")));
       }
